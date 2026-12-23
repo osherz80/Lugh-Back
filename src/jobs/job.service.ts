@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { desc, eq, sql, and, inArray, SQL } from 'drizzle-orm';
-import { askAiSeeder, askAiV2, askLocalModel, getEmbedding } from 'src/common/helpers/ai';
+import { askAiSeeder, askAiV2, askLocalModel, embedText, getEmbedding } from 'src/common/helpers/ai';
 import { db } from 'src/db';
 import { cvs, documentChunks, jobs } from 'src/db/schema';
-import { Job, Chunk } from 'src/common/types/general';
+import { CV, Job, Chunk } from 'src/common/types/general';
 import { JOB_POST_CREATOR, JOB_POST_EXTRACTOR } from 'src/common/prompts/jobs';
 import { RerankerService } from './reranker.service';
 import {
@@ -17,16 +18,28 @@ import {
   hasSearchFilters,
   searchFilters,
   sectionWeight,
-  shouldRunHyde,
   textSearchConfig,
   tierRankedJobs,
   titleMatchesQuery,
 } from './job-search';
+import {
+  SearchTrace,
+  blankQueryTrace,
+  hydeDecision,
+  searchTraceLine,
+  sentFilters,
+} from './search-trace';
 
 @Injectable()
 export class JobsService {
+  private readonly logger = new Logger(JobsService.name);
+
   constructor(
     private readonly rerankerService: RerankerService) {
+  }
+
+  private logTrace(trace: SearchTrace) {
+    this.logger.log(searchTraceLine(trace));
   }
   async createJob(job: Job) {
     if (!job) {
@@ -214,39 +227,111 @@ export class JobsService {
     `);
   }
 
+  async searchJobs(input: JobSearchInput & { resource: 'job' }): Promise<Array<Job & { score: number; vectorScore: number; rerankScore: number }>>;
+  async searchJobs(input: JobSearchInput & { resource: 'cv' }): Promise<Array<CV & { score: number; vectorScore: number; rerankScore: number }>>;
+  async searchJobs(input: JobSearchInput): Promise<
+    Array<Job & { score: number; vectorScore: number; rerankScore: number }>
+    | Array<CV & { score: number; vectorScore: number; rerankScore: number }>
+  >;
   async searchJobs(input: JobSearchInput) {
-    const query = input.query?.trim() ?? '';
+    const started = Date.now();
+    const rawQuery = input.query ?? '';
+    const query = rawQuery.trim();
+    const filters = searchFilters(input);
     if (!query) {
+      this.logTrace(blankQueryTrace(rawQuery, input.resource, sentFilters(filters)));
       throw new BadRequestException('query is required');
     }
     if (input.resource !== 'job' && input.resource !== 'cv') {
       throw new BadRequestException('resource must be "job" or "cv"');
     }
     if (input.resource === 'cv') {
-      return this.searchCvs(query);
+      return this.searchCvs(rawQuery, query, started);
     }
 
-    const filters = searchFilters(input);
     const titles = await this.jobTitles(filters);
     if (hasSearchFilters(filters) && titles.length === 0) {
+      this.logTrace({
+        event: 'job_search',
+        searchId: randomUUID(),
+        query: rawQuery,
+        resource: 'job',
+        filters: sentFilters(filters),
+        filterCount: 0,
+        returnedIds: [],
+        rerankFailed: false,
+        tier1Count: 0,
+        tier2Count: 0,
+        totalMs: Date.now() - started,
+      });
       return [];
     }
 
-    const textToEmbed = shouldRunHyde(query, titles.map((row) => row.title))
-      ? await this.hypotheticalJobText(query)
-      : query;
-    const embeddedQuery = await getEmbedding(textToEmbed, 'RETRIEVAL_QUERY');
+    const hasTitleHit = titles.some((row) => titleMatchesQuery(row.title, query));
+    const hyde = hydeDecision(query, hasTitleHit);
+    let textToEmbed = query;
+    let hydeTitle: string | undefined;
+    let hydeMs: number | undefined;
+    if (hyde === 'ran') {
+      const hydeStarted = Date.now();
+      const hypothetical = await this.hypotheticalJobText(query);
+      hydeMs = Date.now() - hydeStarted;
+      textToEmbed = hypothetical.text;
+      hydeTitle = hypothetical.title;
+    }
+
+    const embedStarted = Date.now();
+    const embedded = await embedText(textToEmbed, 'RETRIEVAL_QUERY');
+    const embedMs = Date.now() - embedStarted;
     const filteredIds = hasSearchFilters(filters) ? titles.map((row) => row.id) : undefined;
+    let vectorMs = 0;
+    let keywordMs = 0;
     const [vectorHits, keywordHits] = await Promise.all([
-      this.vectorHits('job', embeddedQuery, filteredIds),
-      this.keywordJobHits(query, input.language, filters),
+      (async () => {
+        const stageStarted = Date.now();
+        const hits = await this.vectorHits('job', embedded.values, filteredIds);
+        vectorMs = Date.now() - stageStarted;
+        return hits;
+      })(),
+      (async () => {
+        const stageStarted = Date.now();
+        const hits = await this.keywordJobHits(query, input.language, filters);
+        keywordMs = Date.now() - stageStarted;
+        return hits;
+      })(),
     ]);
 
     const titleHitIds = titles
       .filter((row) => titleMatchesQuery(row.title, query))
       .map((row) => row.id);
     const poolIds = buildSearchPool(vectorHits, keywordHits, titleHitIds);
+    const traceBase: SearchTrace = {
+      event: 'job_search',
+      searchId: randomUUID(),
+      query: rawQuery,
+      resource: 'job',
+      filters: sentFilters(filters),
+      hyde,
+      embeddedText: hyde === 'ran' ? 'hyde' : 'query',
+      embedCache: embedded.cache,
+      filterCount: hasSearchFilters(filters) ? titles.length : null,
+      vectorCount: vectorHits.length,
+      keywordCount: keywordHits.length,
+      poolCount: 0,
+      rerankFailed: false,
+      tier1Count: 0,
+      tier2Count: 0,
+      returnedIds: [],
+      embedMs,
+      vectorMs,
+      keywordMs,
+      totalMs: 0,
+    };
+    if (hydeMs !== undefined) traceBase.hydeMs = hydeMs;
+    if (hydeTitle !== undefined) traceBase.hydeTitle = hydeTitle;
     if (poolIds.length === 0) {
+      traceBase.totalMs = Date.now() - started;
+      this.logTrace(traceBase);
       return [];
     }
 
@@ -261,29 +346,65 @@ export class JobsService {
       return [{ ...job, score: scoreById.get(id) ?? 0 }];
     });
 
+    const rerankStarted = Date.now();
     const reranked = await this.rerankerService.rerankJobs(query, candidates);
-    const returnedIds = new Set(reranked.map((job) => job.id));
+    const rerankMs = Date.now() - rerankStarted;
+    const seen = new Set(reranked.results.map((job) => job.id));
     const withScores = [
-      ...reranked,
+      ...reranked.results,
       ...candidates
-        .filter((job) => !returnedIds.has(job.id))
+        .filter((job) => !seen.has(job.id))
         .map((job) => ({
           ...job,
           vectorScore: job.score,
           rerankScore: 0,
         })),
     ];
-
-    return tierRankedJobs(withScores, new Set(titleHitIds)).map((job) => ({
+    const titleHitIdSet = new Set(titleHitIds);
+    const ranked = tierRankedJobs(withScores, titleHitIdSet).map((job) => ({
       ...job,
       score: job.rerankScore,
     }));
+    const tier1Count = ranked.filter((job) => titleHitIdSet.has(job.id)).length;
+    this.logTrace({
+      ...traceBase,
+      poolCount: candidates.length,
+      rerankFailed: reranked.failed,
+      tier1Count,
+      tier2Count: ranked.length - tier1Count,
+      returnedIds: ranked.map((job) => job.id),
+      rerankMs,
+      totalMs: Date.now() - started,
+    });
+    return ranked;
   }
 
-  private async searchCvs(query: string) {
-    const embeddedQuery = await getEmbedding(query, 'RETRIEVAL_QUERY');
-    const hits = await this.vectorHits('cv', embeddedQuery);
+  private async searchCvs(rawQuery: string, query: string, started: number) {
+    const embedStarted = Date.now();
+    const embedded = await embedText(query, 'RETRIEVAL_QUERY');
+    const embedMs = Date.now() - embedStarted;
+    const vectorStarted = Date.now();
+    const hits = await this.vectorHits('cv', embedded.values);
+    const vectorMs = Date.now() - vectorStarted;
     if (hits.length === 0) {
+      this.logTrace({
+        event: 'job_search',
+        searchId: randomUUID(),
+        query: rawQuery,
+        resource: 'cv',
+        embeddedText: 'query',
+        embedCache: embedded.cache,
+        filterCount: null,
+        vectorCount: 0,
+        poolCount: 0,
+        rerankFailed: false,
+        tier1Count: 0,
+        tier2Count: 0,
+        returnedIds: [],
+        embedMs,
+        vectorMs,
+        totalMs: Date.now() - started,
+      });
       return [];
     }
 
@@ -294,12 +415,33 @@ export class JobsService {
     const candidates = found
       .map((cv) => ({ ...cv, score: scoreById.get(cv.id) ?? 0 }))
       .sort((left, right) => right.score - left.score);
+    const rerankStarted = Date.now();
     const reranked = await this.rerankerService.rerankCvs(query, candidates);
-
-    return capByRerankFloor(reranked).map((cv) => ({
+    const rerankMs = Date.now() - rerankStarted;
+    const ranked = capByRerankFloor(reranked.results).map((cv) => ({
       ...cv,
       score: cv.rerankScore,
     }));
+    this.logTrace({
+      event: 'job_search',
+      searchId: randomUUID(),
+      query: rawQuery,
+      resource: 'cv',
+      embeddedText: 'query',
+      embedCache: embedded.cache,
+      filterCount: null,
+      vectorCount: hits.length,
+      poolCount: candidates.length,
+      rerankFailed: reranked.failed,
+      tier1Count: 0,
+      tier2Count: ranked.length,
+      returnedIds: ranked.map((cv) => cv.id),
+      embedMs,
+      vectorMs,
+      rerankMs,
+      totalMs: Date.now() - started,
+    });
+    return ranked;
   }
 
   private async hypotheticalJobText(query: string) {
@@ -322,7 +464,7 @@ export class JobsService {
       0.3,
       hydeScheme,
     );
-    return `${hyde.jobDescription} ${hyde.title}`;
+    return { title: hyde.title, text: `${hyde.jobDescription} ${hyde.title}` };
   }
 
   private async jobTitles(filters: JobSearchFilters) {

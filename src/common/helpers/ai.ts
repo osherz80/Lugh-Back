@@ -1,4 +1,10 @@
 import { GoogleGenAI } from "@google/genai";
+import { EmbeddingCache, embedWithCache } from "./embedding-cache";
+
+const GEMINI_EMBEDDING_MODEL = "gemini-embedding-001";
+const LOCAL_EMBEDDING_MODEL = "local-embedding";
+const embeddingCache = new EmbeddingCache();
+let localEmbeddingModel = LOCAL_EMBEDDING_MODEL;
 
 
 const parseAiResponse = (response: string) => {
@@ -134,13 +140,32 @@ export const askAiSeeder = async <T>(
 }
 
 export const getEmbedding = async (text: string, taskType = "RETRIEVAL_DOCUMENT"): Promise<number[]> => {
-    if (process.env.USE_LOCAL_MODEL === "true") {
-        return await getLocalEmbedding(text)
-    }
+    return (await embedText(text, taskType)).values;
+};
+
+export const embedText = async (
+    text: string,
+    taskType = "RETRIEVAL_DOCUMENT",
+): Promise<{ values: number[]; cache: "hit" | "miss" }> => {
+    const local = process.env.USE_LOCAL_MODEL === "true";
+    const model = local ? localEmbeddingModel : GEMINI_EMBEDDING_MODEL;
+    const cacheTask = local ? "local" : taskType;
+    const result = await embedWithCache(embeddingCache, text, cacheTask, model, async (trimmed) => {
+        if (local) return fetchLocalEmbedding(trimmed);
+        return fetchGeminiEmbedding(trimmed, taskType);
+    });
+    if (local && result.model) localEmbeddingModel = result.model;
+    return { values: result.values, cache: result.cache };
+};
+
+const fetchGeminiEmbedding = async (
+    text: string,
+    taskType: string,
+): Promise<{ values: number[] }> => {
     try {
         const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
         const response = await ai.models.embedContent({
-            model: "gemini-embedding-001",
+            model: GEMINI_EMBEDDING_MODEL,
             contents: text,
             config: {
                 outputDimensionality: 1024,
@@ -153,7 +178,7 @@ export const getEmbedding = async (text: string, taskType = "RETRIEVAL_DOCUMENT"
             throw new Error("Failed to generate embedding: No embeddings returned.");
         }
 
-        return response.embeddings[0].values!;
+        return { values: response.embeddings[0].values! };
     } catch (error) {
         console.error('Failed to get embedding: ', error);
         throw new Error('Failed to get embedding: ' + error.message);
@@ -176,6 +201,10 @@ interface EmbeddingResponse {
 }
 
 export const getLocalEmbedding = async (text: string): Promise<number[]> => {
+    return (await fetchLocalEmbedding(text)).values;
+}
+
+const fetchLocalEmbedding = async (text: string): Promise<{ values: number[]; model?: string }> => {
     const response = await fetch("http://127.0.0.1:8000/v1/embeddings", {
         method: "POST",
         headers: {
@@ -192,8 +221,7 @@ export const getLocalEmbedding = async (text: string): Promise<number[]> => {
 
     const data: EmbeddingResponse = await response.json();
 
-    // החזרת הוקטור הראשון ברשימה
-    return data.data[0].embedding;
+    return { values: data.data[0].embedding, model: data.model };
 }
 
 export const askLocalModel = async <T = string>(

@@ -1,0 +1,160 @@
+[
+  {
+    "id": "vague-nurse",
+    "query": "nurse",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "vague-welder",
+    "query": "welder",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "vague-librarian",
+    "query": "librarian",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "vague-potter",
+    "query": "potter",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "vague-barista",
+    "query": "barista",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "vague-carpenter",
+    "query": "carpenter",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "title-react",
+    "query": "React",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  },
+  {
+    "id": "title-pta",
+    "query": "PTA",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  },
+  {
+    "id": "title-full-stack",
+    "query": "full stack",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  },
+  {
+    "id": "title-fullstack",
+    "query": "fullstack",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  },
+  {
+    "id": "title-backend",
+    "query": "backend",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  },
+  {
+    "id": "title-data-analyst",
+    "query": "data analyst",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  },
+  {
+    "id": "title-qa",
+    "query": "QA",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  },
+  {
+    "id": "long-role-first",
+    "query": "full stack engineer that know how to scale production environments",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "long-role-last",
+    "query": "someone that know how to scale production environments and is a full stack engineer",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "skills-only",
+    "query": "a man that know how to scale production environments",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "long-icu-nurse",
+    "query": "registered nurse with icu and triage experience who can lead a night shift",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "long-platform",
+    "query": "knows kubernetes terraform and postgres and can debug production incidents",
+    "resource": "job",
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "filter-city",
+    "query": "React",
+    "resource": "job",
+    "filters": { "location": "Tel Aviv" },
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  },
+  {
+    "id": "filter-work-model",
+    "query": "full stack",
+    "resource": "job",
+    "filters": { "workModel": "remote" },
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  },
+  {
+    "id": "filter-seniority",
+    "query": "nurse",
+    "resource": "job",
+    "filters": { "experienceLevel": "senior" },
+    "relevantJobIds": [],
+    "titleHitExpected": false
+  },
+  {
+    "id": "filter-city-excludes-other",
+    "query": "backend",
+    "resource": "job",
+    "filters": { "location": "Haifa", "workModel": "hybrid" },
+    "relevantJobIds": [],
+    "titleHitExpected": true
+  }
+]

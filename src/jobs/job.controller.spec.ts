@@ -60,7 +60,7 @@ describe('JobsController.searchJobs', () => {
 
     expect(searchJobs).toHaveBeenCalledWith({
       resource: 'job',
-      query: 'nurse in tel aviv',
+      query: '  nurse in tel aviv  ',
       location: 'Tel Aviv',
       workModel: 'Hybrid',
       experienceLevel: undefined,

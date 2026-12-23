@@ -34,6 +34,9 @@ lerna-debug.log*
 
 # Test results and coverage
 coverage/
+evals/job-search/last-run.json
+evals/job-search/ragas/smoke-questions.json
+evals/job-search/ragas/.venv/
 .nyc_output
 
 # Documentation
